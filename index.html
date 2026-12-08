@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Petualangan Pencernaan 3D - Hand Tracking (Kelas 6 SD)</title>
+    <!-- Tailwind CSS untuk UI modern dan responsif -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js untuk visualisasi 3D -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- MediaPipe Hands & Camera Utils untuk 3D Hand Tracking -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- Tone.js untuk efek suara interaktif -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts: Fredoka & Nunito untuk kesan ramah anak SD -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Nunito', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            background-color: #0f172a;
+        }
+        h1, h2, h3, .font-fredoka {
+            font-family: 'Fredoka', sans-serif;
+        }
+        #game-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        /* Video webcam tersembunyi atau mini-preview */
+        #webcam-container {
+            position: fixed;
+            bottom: 16px;
+            right: 16px;
+            width: 180px;
+            height: 135px;
+            border-radius: 16px;
+            overflow: hidden;
+            border: 3px solid #38bdf8;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            z-index: 30;
+            background: #1e293b;
+            transform: scaleX(-1); /* Mirror effect agar natural */
+        }
+        #input-video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        #hand-overlay-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        /* Kursor Tangan Virtual 2D/3D Helper */
+        #virtual-hand-cursor {
+            position: fixed;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(56,189,248,0.8) 0%, rgba(14,165,233,0.2) 70%);
+            border: 3px solid #fff;
+            box-shadow: 0 0 20px #38bdf8;
+            pointer-events: none;
+            z-index: 50;
+            transform: translate(-50%, -50%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.08s ease-out, background 0.2s;
+        }
+        #virtual-hand-cursor.pinching {
+            transform: translate(-50%, -50%) scale(0.75);
+            background: radial-gradient(circle, rgba(250,204,21,0.9) 0%, rgba(234,179,8,0.4) 70%);
+            border-color: #fef08a;
+            box-shadow: 0 0 25px #facc15;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            border: 2px solid rgba(56, 189, 248, 0.3);
+        }
+        .btn-game {
+            transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .btn-game:hover {
+            transform: translateY(-3px) scale(1.03);
+        }
+        .btn-game:active {
+            transform: translateY(1px) scale(0.98);
+        }
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 15px rgba(56, 189, 248, 0.5); }
+            50% { box-shadow: 0 0 30px rgba(56, 189, 248, 0.9); }
+        }
+        .animate-glow {
+            animation: pulse-glow 2s infinite;
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- Canvas Utama Three.js (3D Environment) -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Kursor Tangan Virtual (Mengikuti gerakan tangan atau mouse) -->
+    <div id="virtual-hand-cursor">
+        <span class="text-xl">🖐️</span>
+    </div>
+
+    <!-- Preview Kamera & Tracking Skeleton -->
+    <div id="webcam-container" class="hidden md:block">
+        <video id="input-video" playsinline></video>
+        <canvas id="hand-overlay-canvas"></canvas>
+        <div class="absolute bottom-1 right-2 bg-black/60 px-2 py-0.5 rounded text-[10px] font-bold text-sky-300" style="transform: scaleX(-1);">
+            KAMERA TRACKING
+        </div>
+    </div>
+
+    <!-- HUD (Heads-Up Display) Atas -->
+    <header id="hud-top" class="fixed top-0 left-0 w-full p-4 z-20 flex flex-wrap justify-between items-center gap-3 pointer-events-none hidden">
+        <!-- Info Pemain & Skor -->
+        <div class="glass-panel px-4 py-2.5 rounded-2xl flex items-center gap-4 pointer-events-auto shadow-lg">
+            <div class="flex items-center gap-2">
+                <span class="text-2xl">🏆</span>
+                <div>
+                    <p class="text-xs text-sky-300 font-bold uppercase tracking-wider">Skor</p>
+                    <p id="score-display" class="text-xl font-fredoka font-bold text-yellow-400">0</p>
+                </div>
+            </div>
+            <div class="h-8 w-[2px] bg-slate-700"></div>
+            <div class="flex items-center gap-2">
+                <span class="text-2xl">❤️</span>
+                <div>
+                    <p class="text-xs text-rose-300 font-bold uppercase tracking-wider">Energi</p>
+                    <p id="lives-display" class="text-xl font-fredoka font-bold text-rose-400">3</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Penunjuk Organ Saat Ini -->
+        <div class="glass-panel px-6 py-2.5 rounded-2xl text-center pointer-events-auto shadow-lg border-emerald-400/40">
+            <p class="text-xs text-emerald-300 font-bold uppercase tracking-wider">Tahap Pencernaan <span id="stage-num">1/6</span></p>
+            <h2 id="organ-title" class="text-lg md:text-2xl font-fredoka font-bold text-white">1. Rongga Mulut</h2>
+        </div>
+
+        <!-- Status Hand Tracking & Tombol Kontrol -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <div id="tracking-badge" class="glass-panel px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-bold text-amber-300">
+                <span id="tracking-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+                <span id="tracking-text">Mode Mouse/Sentuh</span>
+            </div>
+            <button id="btn-info-organ" class="btn-game bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-1.5">
+                <span>📖</span> <span class="hidden sm:inline">Materi Organ</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Instruksi Misi Bawah -->
+    <div id="mission-bar" class="fixed bottom-4 left-4 right-4 md:right-52 z-20 pointer-events-none hidden">
+        <div class="glass-panel p-3.5 rounded-2xl max-w-2xl mx-auto flex items-center justify-between gap-4 border-sky-400/50 shadow-xl">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400 flex items-center justify-center text-2xl shrink-0">
+                    🎯
+                </div>
+                <div>
+                    <p class="text-xs text-sky-300 font-bold uppercase">Misi Kamu:</p>
+                    <p id="mission-text" class="text-sm md:text-base font-bold text-white">Gerakkan tangan untuk menangkap Enzim Ptialin & Gigi!</p>
+                </div>
+            </div>
+            <div class="text-right shrink-0">
+                <p class="text-xs text-slate-400 font-bold">Target</p>
+                <p id="mission-progress" class="text-lg font-fredoka font-bold text-emerald-400">0 / 5</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- LAYAR MULAI (START SCREEN) -->
+    <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass-panel max-w-2xl w-full p-6 md:p-8 rounded-3xl text-center shadow-2xl border-2 border-sky-400/50">
+            <div class="inline-block px-4 py-1.5 rounded-full bg-sky-500/20 border border-sky-400 text-sky-300 font-bold text-xs md:text-sm mb-3">
+                IPA KELAS 6 SD • TEKNOLOGI 3D HAND TRACKING
+            </div>
+            <h1 class="text-3xl md:text-5xl font-fredoka font-bold text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-emerald-300 to-yellow-300 mb-3">
+                Petualangan Sistem Pencernaan 3D
+            </h1>
+            <p class="text-slate-300 text-sm md:text-base mb-6 leading-relaxed">
+                Ayo bantu sepotong roti melewati 6 organ pencernaan manusia! Gunakan <b>gerakan tanganmu di depan kamera</b> (atau mouse/layar sentuh) untuk mengendalikan bola makanan, mengumpulkan enzim, dan menghindari bakteri jahat!
+            </p>
+
+            <!-- Panduan Gestur Tangan -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6 text-left">
+                <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700">
+                    <div class="text-2xl mb-1">🖐️</div>
+                    <h3 class="font-bold text-sky-300 text-sm">1. Gerakkan Tangan</h3>
+                    <p class="text-xs text-slate-300">Arahkan telapak tangan ke kamera untuk menggerakkan makanan dalam ruang 3D.</p>
+                </div>
+                <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700">
+                    <div class="text-2xl mb-1">🤏</div>
+                    <h3 class="font-bold text-yellow-300 text-sm">2. Cubit (Pinch)</h3>
+                    <p class="text-xs text-slate-300">Temukan ibu jari & telunjuk untuk menarik enzim dari jarak jauh atau memilih jawaban.</p>
+                </div>
+                <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700">
+                    <div class="text-2xl mb-1">🖱️</div>
+                    <h3 class="font-bold text-emerald-300 text-sm">3. Mode Cadangan</h3>
+                    <p class="text-xs text-slate-300">Tidak ada kamera? Tenang! Game otomatis mendukung kontrol Mouse & Layar Sentuh.</p>
+                </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row justify-center gap-3">
+                <button id="btn-start-camera" class="btn-game animate-glow bg-gradient-to-r from-sky-500 to-emerald-500 hover:from-sky-400 hover:to-emerald-400 text-slate-950 font-fredoka font-bold text-lg px-8 py-4 rounded-2xl shadow-xl flex items-center justify-center gap-2">
+                    <span>📷</span> Mulai dengan Hand Tracking
+                </button>
+                <button id="btn-start-mouse" class="btn-game bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 font-fredoka font-bold text-base px-6 py-4 rounded-2xl shadow-lg flex items-center justify-center gap-2">
+                    <span>🖱️</span> Main Tanpa Kamera
+                </button>
+            </div>
+            <p id="camera-status-msg" class="text-xs text-slate-400 mt-3"></p>
+        </div>
+    </div>
+
+    <!-- MODAL MATERI & KUIS ANTAR ORGAN -->
+    <div id="quiz-modal" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="glass-panel max-w-xl w-full p-6 md:p-8 rounded-3xl shadow-2xl border-2 border-emerald-400/60">
+            <div class="flex items-center justify-between mb-3">
+                <span id="modal-badge" class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-bold text-xs uppercase">
+                    Fakta Organ Pencernaan
+                </span>
+                <span id="modal-organ-icon" class="text-3xl">👄</span>
+            </div>
+            <h2 id="modal-title" class="text-2xl md:text-3xl font-fredoka font-bold text-white mb-2">Rongga Mulut</h2>
+            <p id="modal-desc" class="text-slate-200 text-sm md:text-base bg-slate-800/90 p-4 rounded-2xl border border-slate-700 mb-5 leading-relaxed">
+                Penjelasan materi organ akan muncul di sini.
+            </p>
+
+            <!-- Bagian Kuis -->
+            <div id="quiz-section">
+                <p class="text-xs font-bold text-yellow-400 uppercase tracking-wider mb-1">Kuis Cepat (Arahkan tangan & cubit / klik jawaban):</p>
+                <h3 id="quiz-question" class="text-base md:text-lg font-bold text-white mb-3">Pertanyaan kuis?</h3>
+                <div id="quiz-options" class="grid grid-cols-1 gap-2.5">
+                    <!-- Opsi jawaban di-generate lewat JS -->
+                </div>
+            </div>
+
+            <div id="quiz-feedback" class="mt-4 p-3 rounded-xl text-center font-bold text-sm hidden"></div>
+
+            <button id="btn-next-stage" class="btn-game w-full mt-5 bg-gradient-to-r from-emerald-500 to-sky-500 text-slate-950 font-fredoka font-bold text-lg py-3.5 rounded-2xl shadow-lg hidden">
+                Lanjut ke Organ Berikutnya ➡️
+            </button>
+        </div>
+    </div>
+
+    <!-- LAYAR AKHIR (VICTORY / GAME OVER) -->
+    <div id="end-screen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="glass-panel max-w-lg w-full p-8 rounded-3xl text-center shadow-2xl border-2 border-yellow-400/60">
+            <div id="end-icon" class="text-6xl mb-3">🎉</div>
+            <h2 id="end-title" class="text-3xl md:text-4xl font-fredoka font-bold text-yellow-300 mb-2">Petualangan Selesai!</h2>
+            <p id="end-subtitle" class="text-slate-300 text-sm md:text-base mb-6">
+                Hebat! Kamu telah menyelesaikan seluruh proses sistem pencernaan manusia!
+            </p>
+            <div class="bg-slate-800/90 p-4 rounded-2xl border border-slate-700 mb-6 flex justify-around">
+                <div>
+                    <p class="text-xs text-slate-400 font-bold uppercase">Skor Akhir</p>
+                    <p id="final-score" class="text-3xl font-fredoka font-bold text-yellow-400">0</p>
+                </div>
+                <div class="w-[2px] bg-slate-700"></div>
+                <div>
+                    <p class="text-xs text-slate-400 font-bold uppercase">Predikat</p>
+                    <p id="final-rank" class="text-xl font-fredoka font-bold text-emerald-400 mt-1">Ahli Biologi Cilik</p>
+                </div>
+            </div>
+            <button id="btn-restart" class="btn-game w-full bg-gradient-to-r from-yellow-400 to-orange-500 text-slate-950 font-fredoka font-bold text-lg py-4 rounded-2xl shadow-xl">
+                🔄 Main Lagi
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * DATA EDUKASI SISTEM PENCERNAAN MANUSIA (KELAS 6 SD)
+         * Berisi 6 tahapan utama, warna tema 3D, item target, bakteri pengganggu, dan kuis.
+         */
+        const DIGESTIVE_STAGES = [
+            {
+                id: 0,
+                name: "1. Rongga Mulut",
+                icon: "👄",
+                color: 0xf43f5e, // Rose
+                bgColor: 0x2a0812,
+                mission: "Tangkap Enzim Ptialin (Bola Kuning) untuk mengubah karbohidrat menjadi gula!",
+                targetName: "Enzim Ptialin",
+                targetColor: 0xfacc15,
+                hazardName: "Kuman Gigi",
+                hazardColor: 0x22c55e,
+                targetCount: 5,
+                fact: "Di dalam mulut terjadi pencernaan mekanis oleh gigi dan lidah, serta pencernaan kimiawi oleh air liur yang mengandung Enzim Ptialin (Amilase) untuk mengubah zat tepung (amilum) menjadi zat gula.",
+                question: "Enzim di dalam air liur yang berfungsi mengubah zat tepung menjadi zat gula adalah...",
+                options: [
+                    "Enzim Pepsin",
+                    "Enzim Ptialin (Amilase)",
+                    "Enzim Lipase"
+                ],
+                correctIndex: 1
+            },
+            {
+                id: 1,
+                name: "2. Kerongkongan (Esofagus)",
+                icon: "🧣",
+                color: 0xfb7185, // Pinkish
+                bgColor: 0x290d16,
+                mission: "Tangkap Gelombang Peristaltik (Cincin Biru) untuk mendorong makanan ke lambung!",
+                targetName: "Gerak Peristaltik",
+                targetColor: 0x38bdf8,
+                hazardName: "Tersedak Udara",
+                hazardColor: 0xa855f7,
+                targetCount: 5,
+                fact: "Kerongkongan adalah saluran penghubung mulut dan lambung. Otot dinding kerongkongan melakukan gerakan meremas dan mendorong makanan masuk ke lambung yang disebut Gerak Peristaltik.",
+                question: "Gerakan meremas-remas oleh dinding kerongkongan untuk mendorong makanan ke lambung disebut...",
+                options: [
+                    "Gerak Peristaltik",
+                    "Gerak Refleks",
+                    "Gerak Mekanik"
+                ],
+                correctIndex: 0
+            },
+            {
+                id: 2,
+                name: "3. Lambung",
+                icon: "🧪",
+                color: 0xf59e0b, // Amber
+                bgColor: 0x291803,
+                mission: "Kumpulkan Enzim Pepsin, Renin & Asam Klorida (HCl) untuk mencerna protein!",
+                targetName: "Enzim Lambung",
+                targetColor: 0x34d399,
+                hazardName: "Bakteri Jahat",
+                hazardColor: 0xef4444,
+                targetCount: 6,
+                fact: "Lambung menghasilkan getah lambung yang berisi: 1) Asam Klorida (HCl) untuk membunuh kuman, 2) Enzim Pepsin mengubah protein menjadi pepton, dan 3) Enzim Renin mengendapkan protein susu (kasein).",
+                question: "Zat di dalam lambung yang berfungsi membunuh kuman penyakit yang masuk bersama makanan adalah...",
+                options: [
+                    "Enzim Renin",
+                    "Asam Klorida (HCl)",
+                    "Empedu"
+                ],
+                correctIndex: 1
+            },
+            {
+                id: 3,
+                name: "4. Usus Halus",
+                icon: "🌀",
+                color: 0xec4899, // Pink
+                bgColor: 0x26091a,
+                mission: "Serap Sari-Sari Makanan (Kristal Emas) melalui Jonjot Usus (Vili)!",
+                targetName: "Sari Makanan",
+                targetColor: 0xfde047,
+                hazardName: "Racun Sisa",
+                hazardColor: 0x64748b,
+                targetCount: 6,
+                fact: "Usus halus terdiri dari usus 12 jari, usus kosong, dan usus penyerapan. Di sini terjadi pencernaan kimiawi terbanyak (dibantu enzim Tripsin, Amilase, Lipase) dan penyerapan sari-sari makanan oleh vili.",
+                question: "Penyerapan sari-sari makanan ke dalam pembuluh darah terutama terjadi di organ...",
+                options: [
+                    "Lambung",
+                    "Usus Besar",
+                    "Usus Halus"
+                ],
+                correctIndex: 2
+            },
+            {
+                id: 4,
+                name: "5. Usus Besar",
+                icon: "💧",
+                color: 0x8b5cf6, // Violet
+                bgColor: 0x170b2e,
+                mission: "Serap Air (Tetes Biru) dan bantu Bakteri E. coli membusukkan sisa makanan!",
+                targetName: "Penyerapan Air",
+                targetColor: 0x60a5fa,
+                hazardName: "Kuman Pembusuk Jahat",
+                hazardColor: 0x84cc16,
+                targetCount: 5,
+                fact: "Di dalam usus besar terjadi pengaturan kadar air pada sisa makanan. Sisa makanan kemudian dibusukkan menjadi feses dengan bantuan bakteri baik bernama Escherichia coli (E. coli).",
+                question: "Apa fungsi utama Usus Besar dalam sistem pencernaan manusia?",
+                options: [
+                    "Menyerap air dan membusukkan sisa makanan",
+                    "Menghasilkan asam lambung",
+                    "Menghancurkan makanan dengan gigi"
+                ],
+                correctIndex: 0
+            },
+            {
+                id: 5,
+                name: "6. Rektum & Anus",
+                icon: "🏁",
+                color: 0x10b981, // Emerald
+                bgColor: 0x042419,
+                mission: "Kumpulkan Energi Akhir (Bintang Hijau) untuk mengeluarkan sisa pencernaan!",
+                targetName: "Sinyal Pembuangan",
+                targetColor: 0x4ade80,
+                hazardName: "Sembelit (Kurang Serat)",
+                hazardColor: 0x991b1b,
+                targetCount: 4,
+                fact: "Rektum adalah tempat penyimpanan sementara feses sebelum dikeluarkan. Anus adalah lubang pengeluaran akhir sisa-sisa pencernaan (defekasi). Makan makanan berserat dan minum air membuat pencernaan sehat!",
+                question: "Tempat penyimpanan sementara feses sebelum dikeluarkan melalui anus disebut...",
+                options: [
+                    "Kerongkongan",
+                    "Rektum",
+                    "Usus 12 Jari"
+                ],
+                correctIndex: 1
+            }
+        ];
+
+        // --- VARIABEL GLOBAL GAME ---
+        let scene, camera, renderer;
+        let playerBolus, bolusGlow, organTunnel;
+        let collectibles = [];
+        let particles = [];
+        let currentStageIndex = 0;
+        let score = 0;
+        let lives = 3;
+        let collectedInStage = 0;
+        let isPlaying = false;
+        let isPaused = false;
+        let gameMode = 'mouse'; // 'camera' atau 'mouse'
+
+        // Posisi Tangan Virtual (Normalized -1 sampai 1 untuk 3D, dan 0 sampai 1 untuk layar)
+        let handPos3D = { x: 0, y: 0, z: 0 };
+        let screenCursor = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        let isPinching = false;
+        let pinchCooldown = false;
+
+        // Audio Synthesizer (Tone.js)
+        let synth;
+        function initAudio() {
+            if (!synth) {
+                Tone.start();
+                synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                synth.volume.value = -8;
+            }
+        }
+
+        function playSound(type) {
+            if (!synth) return;
+            try {
+                if (type === 'collect') {
+                    synth.triggerAttackRelease(["C5", "E5", "G5"], "16n");
+                } else if (type === 'hurt') {
+                    synth.triggerAttackRelease(["C3", "F#2"], "8n");
+                } else if (type === 'levelup') {
+                    synth.triggerAttackRelease(["C4", "E4", "G4", "C5"], "8n");
+                } else if (type === 'wrong') {
+                    synth.triggerAttackRelease(["A2", "G#2"], "8n");
+                }
+            } catch (e) {}
+        }
+
+        // --- INISIALISASI THREE.JS (DUNIA 3D) ---
+        function initThreeJS() {
+            const canvas = document.getElementById('game-canvas');
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x2a0812, 0.035);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 0, 12);
+
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+            // Pencahayaan 3D
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0xffffff, 1.2, 50);
+            pointLight.position.set(0, 5, 10);
+            scene.add(pointLight);
+
+            // Membuat Karakter Pemain: Bola Makanan (Bolus) 3D
+            const bolusGeo = new THREE.IcosahedronGeometry(0.85, 2);
+            const bolusMat = new THREE.MeshStandardMaterial({
+                color: 0xfbbf24,
+                roughness: 0.3,
+                metalness: 0.1,
+                emissive: 0xd97706,
+                emissiveIntensity: 0.3
+            });
+            playerBolus = new THREE.Mesh(bolusGeo, bolusMat);
+            scene.add(playerBolus);
+
+            // Aura pelindung di sekitar Bolus (membesar saat gestur cubit/pinch!)
+            const glowGeo = new THREE.SphereGeometry(1.25, 24, 24);
+            const glowMat = new THREE.MeshBasicMaterial({
+                color: 0x38bdf8,
+                transparent: true,
+                opacity: 0.25,
+                wireframe: true
+            });
+            bolusGlow = new THREE.Mesh(glowGeo, glowMat);
+            playerBolus.add(bolusGlow);
+
+            // Membuat Terowongan Organ 3D
+            createOrganTunnel();
+
+            // Event Resize Layar
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        function createOrganTunnel() {
+            if (organTunnel) scene.remove(organTunnel);
+            organTunnel = new THREE.Group();
+
+            const stage = DIGESTIVE_STAGES[currentStageIndex];
+            scene.background = new THREE.Color(stage.bgColor);
+            scene.fog.color = new THREE.Color(stage.bgColor);
+
+            // Membuat cincin-cincin organik membentuk terowongan pencernaan
+            const ringGeo = new THREE.TorusGeometry(6.5, 0.45, 12, 32);
+            for (let i = 0; i < 16; i++) {
+                const ringMat = new THREE.MeshStandardMaterial({
+                    color: stage.color,
+                    roughness: 0.6,
+                    metalness: 0.1,
+                    transparent: true,
+                    opacity: 0.65
+                });
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                ring.position.z = -i * 4;
+                // Variasi skala organik
+                const scaleVar = 1 + Math.sin(i * 0.8) * 0.12;
+                ring.scale.set(scaleVar, scaleVar, 1);
+                organTunnel.add(ring);
+            }
+            scene.add(organTunnel);
+        }
+
+        // --- SPAWN ITEM ENZIM & BAKTERI DALAM RUANG 3D ---
+        function spawnItem() {
+            if (!isPlaying || isPaused) return;
+
+            const stage = DIGESTIVE_STAGES[currentStageIndex];
+            // 70% peluang muncul target enzim/nutrisi, 30% peluang bakteri/gangguan
+            const isTarget = Math.random() < 0.72;
+
+            let geo, mat;
+            if (isTarget) {
+                geo = new THREE.OctahedronGeometry(0.65, 1);
+                mat = new THREE.MeshStandardMaterial({
+                    color: stage.targetColor,
+                    emissive: stage.targetColor,
+                    emissiveIntensity: 0.5,
+                    roughness: 0.2
+                });
+            } else {
+                geo = new THREE.DodecahedronGeometry(0.7, 0);
+                mat = new THREE.MeshStandardMaterial({
+                    color: stage.hazardColor,
+                    emissive: 0x7f1d1d,
+                    emissiveIntensity: 0.4,
+                    roughness: 0.8
+                });
+            }
+
+            const mesh = new THREE.Mesh(geo, mat);
+            // Posisi acak dalam jangkauan terowongan
+            mesh.position.x = (Math.random() - 0.5) * 8.5;
+            mesh.position.y = (Math.random() - 0.5) * 5.5;
+            mesh.position.z = -45;
+
+            mesh.userData = {
+                isTarget: isTarget,
+                speed: 0.22 + (currentStageIndex * 0.025) + Math.random() * 0.08,
+                rotSpeed: (Math.random() - 0.5) * 0.08
+            };
+
+            scene.add(mesh);
+            collectibles.push(mesh);
+        }
+
+        // Efek ledakan partikel 3D saat menangkap item
+        function createExplosion(pos, colorHex) {
+            const pGeo = new THREE.SphereGeometry(0.15, 8, 8);
+            const pMat = new THREE.MeshBasicMaterial({ color: colorHex });
+            for (let i = 0; i < 12; i++) {
+                const p = new THREE.Mesh(pGeo, pMat);
+                p.position.copy(pos);
+                p.userData = {
+                    vel: new THREE.Vector3(
+                        (Math.random() - 0.5) * 0.3,
+                        (Math.random() - 0.5) * 0.3,
+                        (Math.random() - 0.5) * 0.3
+                    ),
+                    life: 1.0
+                };
+                scene.add(p);
+                particles.push(p);
+            }
+        }
+
+        // --- SISTEM 3D HAND TRACKING (MEDIAPIPE HANDS) ---
+        async function setupHandTracking() {
+            const videoElement = document.getElementById('input-video');
+            const canvasElement = document.getElementById('hand-overlay-canvas');
+            const canvasCtx = canvasElement.getContext('2d');
+            const statusMsg = document.getElementById('camera-status-msg');
+
+            statusMsg.innerText = "Memuat model AI Hand Tracking & meminta izin kamera...";
+
+            try {
+                const hands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.65,
+                    minTrackingConfidence: 0.65
+                });
+
+                hands.onResults((results) => {
+                    canvasElement.width = videoElement.videoWidth || 320;
+                    canvasElement.height = videoElement.videoHeight || 240;
+                    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+                    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                        const landmarks = results.multiHandLandmarks[0];
+
+                        // Gambar titik-titik sendi tangan pada mini preview
+                        drawHandSkeleton(canvasCtx, landmarks, canvasElement.width, canvasElement.height);
+
+                        // Titik tengah telapak tangan (Landmark 9 = pangkal jari tengah)
+                        const palm = landmarks[9];
+                        // Mirror X karena webcam terbalik
+                        const normX = 1 - palm.x;
+                        const normY = palm.y;
+
+                        // Estimasi kedalaman Z (3D Hand Tracking) dari ukuran tangan (jarak pergelangan ke jari tengah)
+                        const wrist = landmarks[0];
+                        const handSize = Math.hypot(palm.x - wrist.x, palm.y - wrist.y);
+                        // Semakin dekat tangan ke kamera, bolus maju sedikit di sumbu Z
+                        const targetZ = THREE.MathUtils.clamp((handSize - 0.22) * 18, -3, 3.5);
+
+                        // Update posisi 3D dan kursor layar
+                        handPos3D.x = (normX - 0.5) * 10;
+                        handPos3D.y = -(normY - 0.5) * 6.5;
+                        handPos3D.z = targetZ;
+
+                        screenCursor.x = normX * window.innerWidth;
+                        screenCursor.y = normY * window.innerHeight;
+
+                        // Deteksi Gestur Cubit (Pinch): Jarak antara Ujung Ibu Jari (4) & Ujung Telunjuk (8)
+                        const thumbTip = landmarks[4];
+                        const indexTip = landmarks[8];
+                        const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+
+                        setPinchState(pinchDist < 0.055);
+                        updateTrackingBadge(true, "Tangan Terdeteksi (3D)");
+                    } else {
+                        updateTrackingBadge(false, "Arahkan Tangan ke Kamera");
+                    }
+                });
+
+                const cameraFeed = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({ image: videoElement });
+                    },
+                    width: 320,
+                    height: 240
+                });
+
+                await cameraFeed.start();
+                gameMode = 'camera';
+                startGame();
+            } catch (err) {
+                console.warn("Kamera tidak tersedia atau ditolak:", err);
+                statusMsg.innerText = "Kamera tidak diakses. Beralih otomatis ke Mode Mouse/Sentuh!";
+                setTimeout(() => {
+                    gameMode = 'mouse';
+                    startGame();
+                }, 1200);
+            }
+        }
+
+        function drawHandSkeleton(ctx, landmarks, w, h) {
+            ctx.fillStyle = "#38bdf8";
+            ctx.strokeStyle = "#facc15";
+            ctx.lineWidth = 2;
+
+            const connections = [
+                [0,1],[1,2],[2,3],[3,4], // Ibu jari
+                [0,5],[5,6],[6,7],[7,8], // Telunjuk
+                [5,9],[9,10],[10,11],[11,12], // Tengah
+                [9,13],[13,14],[14,15],[15,16], // Manis
+                [13,17],[17,18],[18,19],[19,20],[0,17] // Kelingking
+            ];
+
+            connections.forEach(([i, j]) => {
+                ctx.beginPath();
+                ctx.moveTo(landmarks[i].x * w, landmarks[i].y * h);
+                ctx.lineTo(landmarks[j].x * w, landmarks[j].y * h);
+                ctx.stroke();
+            });
+
+            landmarks.forEach(pt => {
+                ctx.beginPath();
+                ctx.arc(pt.x * w, pt.y * h, 3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function updateTrackingBadge(active, text) {
+            const dot = document.getElementById('tracking-dot');
+            const label = document.getElementById('tracking-text');
+            const badge = document.getElementById('tracking-badge');
+            label.innerText = text;
+            if (active) {
+                dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+                badge.classList.remove('text-amber-300');
+                badge.classList.add('text-emerald-300');
+            } else {
+                dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping";
+                badge.classList.remove('text-emerald-300');
+                badge.classList.add('text-amber-300');
+            }
+        }
+
+        // --- KONTROL CADANGAN: MOUSE & LAYAR SENTUH ---
+        function setupFallbackControls() {
+            const updatePointer = (clientX, clientY) => {
+                if (gameMode === 'camera') return;
+                screenCursor.x = clientX;
+                screenCursor.y = clientY;
+
+                const normX = clientX / window.innerWidth;
+                const normY = clientY / window.innerHeight;
+                handPos3D.x = (normX - 0.5) * 10;
+                handPos3D.y = -(normY - 0.5) * 6.5;
+                handPos3D.z = 0;
+            };
+
+            window.addEventListener('mousemove', (e) => updatePointer(e.clientX, e.clientY));
+            window.addEventListener('touchmove', (e) => {
+                if (e.touches.length > 0) {
+                    updatePointer(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: true });
+
+            window.addEventListener('mousedown', () => { if (gameMode !== 'camera') setPinchState(true); });
+            window.addEventListener('mouseup', () => { if (gameMode !== 'camera') setPinchState(false); });
+            window.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 0) updatePointer(e.touches[0].clientX, e.touches[0].clientY);
+                if (gameMode !== 'camera') setPinchState(true);
+            }, { passive: true });
+            window.addEventListener('touchend', () => { if (gameMode !== 'camera') setPinchState(false); });
+        }
+
+        // Logika Gestur Cubit (Pinch) untuk Magnet Enzim & Interaksi UI Kuis
+        function setPinchState(pinching) {
+            const cursorEl = document.getElementById('virtual-hand-cursor');
+            if (pinching && !isPinching) {
+                cursorEl.classList.add('pinching');
+                cursorEl.innerHTML = '<span class="text-xl">🤏</span>';
+                handleVirtualClick();
+            } else if (!pinching && isPinching) {
+                cursorEl.classList.remove('pinching');
+                cursorEl.innerHTML = '<span class="text-xl">🖐️</span>';
+            }
+            isPinching = pinching;
+        }
+
+        // Memungkinkan pengguna mengklik tombol kuis di layar menggunakan gerakan tangan + cubit!
+        function handleVirtualClick() {
+            if (pinchCooldown) return;
+            pinchCooldown = true;
+            setTimeout(() => pinchCooldown = false, 450);
+
+            if (isPaused) {
+                const elem = document.elementFromPoint(screenCursor.x, screenCursor.y);
+                if (elem) {
+                    const btn = elem.closest('button');
+                    if (btn && !btn.classList.contains('hidden')) {
+                        btn.click();
+                    }
+                }
+            }
+        }
+
+        // --- MANAJEMEN ALUR GAME & TAHAPAN ORGAN ---
+        function startGame() {
+            initAudio();
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('hud-top').classList.remove('hidden');
+            document.getElementById('mission-bar').classList.remove('hidden');
+
+            if (gameMode === 'mouse') {
+                document.getElementById('webcam-container').classList.add('hidden');
+                updateTrackingBadge(true, "Mode Mouse / Sentuh");
+            }
+
+            currentStageIndex = 0;
+            score = 0;
+            lives = 3;
+            isPlaying = true;
+            loadStage(0);
+        }
+
+        function loadStage(index) {
+            currentStageIndex = index;
+            collectedInStage = 0;
+            isPaused = false;
+
+            // Bersihkan item lama
+            collectibles.forEach(c => scene.remove(c));
+            collectibles = [];
+
+            const stage = DIGESTIVE_STAGES[index];
+            document.getElementById('stage-num').innerText = `${index + 1}/${DIGESTIVE_STAGES.length}`;
+            document.getElementById('organ-title').innerText = stage.name;
+            document.getElementById('mission-text').innerText = stage.mission;
+            updateHUD();
+            createOrganTunnel();
+        }
+
+        function updateHUD() {
+            document.getElementById('score-display').innerText = score;
+            document.getElementById('lives-display').innerText = lives;
+            const stage = DIGESTIVE_STAGES[currentStageIndex];
+            document.getElementById('mission-progress').innerText = `${collectedInStage} / ${stage.targetCount}`;
+        }
+
+        function showStageQuiz(infoOnly = false) {
+            isPaused = true;
+            const stage = DIGESTIVE_STAGES[currentStageIndex];
+            const modal = document.getElementById('quiz-modal');
+            const quizSection = document.getElementById('quiz-section');
+            const feedback = document.getElementById('quiz-feedback');
+            const nextBtn = document.getElementById('btn-next-stage');
+
+            document.getElementById('modal-organ-icon').innerText = stage.icon;
+            document.getElementById('modal-title').innerText = stage.name;
+            document.getElementById('modal-desc').innerText = stage.fact;
+            feedback.classList.add('hidden');
+
+            if (infoOnly) {
+                document.getElementById('modal-badge').innerText = "Ensiklopedia Organ";
+                quizSection.classList.add('hidden');
+                nextBtn.innerText = "Lanjutkan Bermain ▶️";
+                nextBtn.classList.remove('hidden');
+                nextBtn.onclick = () => {
+                    modal.classList.add('hidden');
+                    isPaused = false;
+                };
+            } else {
+                document.getElementById('modal-badge').innerText = "Tahap Selesai! Jawab Kuis";
+                quizSection.classList.remove('hidden');
+                nextBtn.classList.add('hidden');
+                document.getElementById('quiz-question').innerText = stage.question;
+
+                const optionsContainer = document.getElementById('quiz-options');
+                optionsContainer.innerHTML = '';
+
+                stage.options.forEach((optText, idx) => {
+                    const btn = document.createElement('button');
+                    btn.className = "btn-game w-full text-left p-3.5 rounded-xl bg-slate-800 hover:bg-sky-900/60 border border-slate-600 font-bold text-sm md:text-base transition flex items-center gap-3";
+                    btn.innerHTML = `<span class="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-300 flex items-center justify-center shrink-0">${['A','B','C'][idx]}</span> <span>${optText}</span>`;
+
+                    btn.onclick = () => {
+                        // Disable semua tombol setelah menjawab
+                        Array.from(optionsContainer.children).forEach(b => b.disabled = true);
+
+                        if (idx === stage.correctIndex) {
+                            playSound('levelup');
+                            score += 50;
+                            updateHUD();
+                            btn.classList.remove('bg-slate-800', 'border-slate-600');
+                            btn.classList.add('bg-emerald-600/80', 'border-emerald-300');
+                            feedback.innerText = "🎉 Benar Sekali! (+50 Poin)";
+                            feedback.className = "mt-4 p-3 rounded-xl text-center font-bold text-sm bg-emerald-500/20 text-emerald-300 border border-emerald-400";
+                        } else {
+                            playSound('wrong');
+                            btn.classList.remove('bg-slate-800', 'border-slate-600');
+                            btn.classList.add('bg-rose-600/80', 'border-rose-300');
+                            // Highlight jawaban yang benar
+                            optionsContainer.children[stage.correctIndex].classList.add('bg-emerald-600/60', 'border-emerald-300');
+                            feedback.innerText = `💡 Kurang tepat! Jawaban yang benar adalah: ${stage.options[stage.correctIndex]}`;
+                            feedback.className = "mt-4 p-3 rounded-xl text-center font-bold text-sm bg-amber-500/20 text-amber-300 border border-amber-400";
+                        }
+                        feedback.classList.remove('hidden');
+
+                        if (currentStageIndex < DIGESTIVE_STAGES.length - 1) {
+                            nextBtn.innerText = `Lanjut ke ${DIGESTIVE_STAGES[currentStageIndex + 1].name} ➡️`;
+                            nextBtn.onclick = () => {
+                                modal.classList.add('hidden');
+                                loadStage(currentStageIndex + 1);
+                            };
+                        } else {
+                            nextBtn.innerText = "Lihat Hasil Akhir 🏆";
+                            nextBtn.onclick = () => {
+                                modal.classList.add('hidden');
+                                endGame(true);
+                            };
+                        }
+                        nextBtn.classList.remove('hidden');
+                    };
+                    optionsContainer.appendChild(btn);
+                });
+            }
+
+            modal.classList.remove('hidden');
+        }
+
+        function endGame(victory) {
+            isPlaying = false;
+            document.getElementById('hud-top').classList.add('hidden');
+            document.getElementById('mission-bar').classList.add('hidden');
+
+            const endScreen = document.getElementById('end-screen');
+            document.getElementById('final-score').innerText = score;
+
+            if (victory) {
+                playSound('levelup');
+                document.getElementById('end-icon').innerText = "🏆";
+                document.getElementById('end-title').innerText = "Misi Pencernaan Berhasil!";
+                document.getElementById('end-subtitle').innerText = "Luar biasa! Kamu berhasil memandu makanan melewati seluruh sistem pencernaan manusia dengan sehat!";
+                document.getElementById('final-rank').innerText = score >= 500 ? "Profesor Pencernaan" : "Ahli Biologi Cilik";
+            } else {
+                playSound('hurt');
+                document.getElementById('end-icon').innerText = "🩺";
+                document.getElementById('end-title').innerText = "Energi Habis!";
+                document.getElementById('end-subtitle').innerText = "Terlalu banyak kuman & gangguan pencernaan. Yuk jaga kesehatan organ dan coba lagi!";
+                document.getElementById('final-rank').innerText = "Penjelajah Pemula";
+            }
+
+            endScreen.classList.remove('hidden');
+        }
+
+        // --- LOOP ANIMASI UTAMA (60 FPS) ---
+        let lastSpawnTime = 0;
+        function animate(time) {
+            requestAnimationFrame(animate);
+
+            // Update posisi kursor visual tangan
+            const cursorEl = document.getElementById('virtual-hand-cursor');
+            cursorEl.style.left = `${screenCursor.x}px`;
+            cursorEl.style.top = `${screenCursor.y}px`;
+
+            if (playerBolus) {
+                // Gerakan halus (Lerp) mengikuti koordinat tangan 3D
+                playerBolus.position.x += (handPos3D.x - playerBolus.position.x) * 0.15;
+                playerBolus.position.y += (handPos3D.y - playerBolus.position.y) * 0.15;
+                playerBolus.position.z += (handPos3D.z - playerBolus.position.z) * 0.15;
+
+                playerBolus.rotation.x += 0.02;
+                playerBolus.rotation.y += 0.03;
+
+                // Efek visual magnet saat gestur cubit (Pinch) aktif
+                const targetGlowScale = isPinching ? 1.85 : 1.0;
+                bolusGlow.scale.lerp(new THREE.Vector3(targetGlowScale, targetGlowScale, targetGlowScale), 0.2);
+                bolusGlow.material.color.setHex(isPinching ? 0xfacc15 : 0x38bdf8);
+            }
+
+            if (isPlaying && !isPaused) {
+                // Gerakkan cincin terowongan organ agar terasa maju ke depan
+                if (organTunnel) {
+                    organTunnel.children.forEach(ring => {
+                        ring.position.z += 0.18;
+                        if (ring.position.z > 8) {
+                            ring.position.z -= 64;
+                        }
+                    });
+                }
+
+                // Spawn item secara berkala
+                if (time - lastSpawnTime > 1100) {
+                    spawnItem();
+                    lastSpawnTime = time;
+                }
+
+                // Update posisi & deteksi tabrakan item
+                const stage = DIGESTIVE_STAGES[currentStageIndex];
+                for (let i = collectibles.length - 1; i >= 0; i--) {
+                    const item = collectibles[i];
+                    item.position.z += item.userData.speed;
+                    item.rotation.x += item.userData.rotSpeed;
+                    item.rotation.y += item.userData.rotSpeed;
+
+                    // Fitur Magnet Cubit (Pinch): Menarik enzim target di dekat pemain!
+                    if (isPinching && item.userData.isTarget && item.position.z > -15) {
+                        item.position.lerp(playerBolus.position, 0.08);
+                    }
+
+                    // Cek jarak tabrakan 3D dengan bola makanan pemain
+                    const dist = playerBolus.position.distanceTo(item.position);
+                    const hitRadius = isPinching && item.userData.isTarget ? 1.8 : 1.3;
+
+                    if (dist < hitRadius) {
+                        if (item.userData.isTarget) {
+                            playSound('collect');
+                            score += 20;
+                            collectedInStage++;
+                            createExplosion(item.position, stage.targetColor);
+                            updateHUD();
+
+                            scene.remove(item);
+                            collectibles.splice(i, 1);
+
+                            // Cek apakah target tahap organ ini sudah tercapai
+                            if (collectedInStage >= stage.targetCount) {
+                                playSound('levelup');
+                                showStageQuiz(false);
+                                break;
+                            }
+                        } else {
+                            playSound('hurt');
+                            lives--;
+                            createExplosion(item.position, 0xef4444);
+                            updateHUD();
+
+                            scene.remove(item);
+                            collectibles.splice(i, 1);
+
+                            if (lives <= 0) {
+                                endGame(false);
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Hapus jika sudah melewati kamera
+                    if (item.position.z > 13) {
+                        scene.remove(item);
+                        collectibles.splice(i, 1);
+                    }
+                }
+            }
+
+            // Update partikel ledakan
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.position.add(p.userData.vel);
+                p.userData.life -= 0.04;
+                p.scale.setScalar(Math.max(0.01, p.userData.life));
+                if (p.userData.life <= 0) {
+                    scene.remove(p);
+                    particles.splice(i, 1);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- EVENT LISTENERS TOMBOL UI ---
+        window.onload = function () {
+            initThreeJS();
+            setupFallbackControls();
+            requestAnimationFrame(animate);
+
+            document.getElementById('btn-start-camera').addEventListener('click', () => {
+                setupHandTracking();
+            });
+
+            document.getElementById('btn-start-mouse').addEventListener('click', () => {
+                gameMode = 'mouse';
+                startGame();
+            });
+
+            document.getElementById('btn-info-organ').addEventListener('click', () => {
+                if (isPlaying && !isPaused) {
+                    showStageQuiz(true);
+                }
+            });
+
+            document.getElementById('btn-restart').addEventListener('click', () => {
+                document.getElementById('end-screen').classList.add('hidden');
+                startGame();
+            });
+        };
+    </script>
+</body>
+</html>
